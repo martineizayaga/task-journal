@@ -1,0 +1,895 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task Journal</title>
+<style>
+  /* Type scale 12 / 14 / 16px, spacing in steps of 4px, app theme colors */
+  *, *::before, *::after { box-sizing: border-box; }
+  :root { --solid: color-mix(in srgb, #1f1f23 calc(var(--is-dark-theme, 0) * 100%), #ffffff);
+          --raised: color-mix(in srgb, #2b2b31 calc(var(--is-dark-theme, 0) * 100%), #f4f6f9); }
+  body { display: flow-root; margin: 0; padding: 0 12px 8px; background: var(--solid); color: var(--text-color, #212529);
+         font: 14px/1.5 var(--font-primary-stack, system-ui, sans-serif); }
+  .toolbar { display: flex; background: var(--solid); }
+  /* full screen: a readable column, centred; "safe" keeps the top reachable when the list is long */
+  .full body { display: flex; flex-direction: column; justify-content: safe center; box-sizing: border-box;
+               width: 100%; max-width: 40rem; min-height: 100vh; margin: 0 auto;
+               padding-top: calc(48px + env(safe-area-inset-top, 0px)); padding-bottom: 48px; }
+  .full .toolbar { position: fixed; top: env(safe-area-inset-top, 0px); right: 8px; z-index: 3; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  .comment { margin: 8px 0; padding: 4px 12px 8px; background: var(--raised);
+             border: 1px solid var(--divider-color, #dee2e6); border-left: 3px solid var(--c-primary, #0d6efd);
+             border-radius: 8px; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+  .time { font-weight: 600; white-space: nowrap; text-decoration: underline dotted; text-underline-offset: 3px; }
+  .when { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 32px;
+          padding: 0; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  .utc { display: none; position: absolute; top: 100%; left: 0; z-index: 2; padding: 4px 8px; font-size: 12px;
+         white-space: nowrap; background: var(--solid); border: 1px solid var(--divider-color, #dee2e6);
+         border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .when:focus-visible .utc, .when[aria-expanded="true"] .utc { display: block; }
+  @media (hover: hover) { .when:hover .utc { display: block; } }
+  .when.dismissed .utc { display: none; }
+  .actions { display: flex; margin-left: auto; }
+  .comment-body { max-width: 66ch; margin: 4px 0; font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .notice { display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 4px 4px 4px 12px;
+            border: 1px solid var(--c-primary, #0d6efd); border-radius: 8px; }
+  .small { font-size: 12px; }
+  .text-muted { color: var(--text-color-muted, #5c636a); }
+  .d-flex { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .ms-auto { margin-left: auto; }
+  .d-none { display: none !important; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .form-label { display: block; margin-top: 12px; font-weight: 600; }
+  .form-control { display: block; width: 100%; resize: vertical; padding: 8px 12px; margin: 4px 0;
+                  font: inherit; font-size: 16px; color: inherit; background: var(--solid);
+                  border: 1px solid var(--input-border-color, #6c757d); border-radius: 8px; }
+  .btn { min-height: 44px; min-width: 44px; padding: 4px 12px; font: inherit; font-weight: 600; color: inherit;
+         background: transparent; border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+         touch-action: manipulation; }
+  .btn:hover { background: var(--state-hover, rgba(127,127,127,.15)); }
+  .btn:focus-visible, .when:focus-visible, .form-control:focus-visible {
+         outline: 2px solid var(--c-primary, #0d6efd); outline-offset: 2px; }
+  .btn-primary, .btn-primary:hover { background: var(--c-primary, #0d6efd); color: var(--c-contrast, #fff); }
+  .btn-link { font-size: 12px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+  .text-danger { color: var(--color-danger, #b02a37); }
+  .composer { background: var(--solid); border-top: 1px solid var(--divider-color, #dee2e6); }
+  @media (min-height: 300px) { .composer { position: sticky; bottom: 0; padding-bottom: 8px; } }
+  @media (pointer: coarse) { .when { min-height: 44px; } }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+  .meta .time { font-weight: 700; font-size: 1.05em; margin-right: 8px; }
+  .meta .zone { font-size: 12px; padding: 1px 8px; border: 1px solid var(--divider-color, #ced4da);
+                border-radius: 999px; white-space: nowrap; }
+  .meta .day { margin-left: auto; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .meta .day [aria-hidden] { margin-right: 6px; }
+  /* soft fade over comments that continue underneath the comment box */
+  .composer.more::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 48px;
+    pointer-events: none; background: linear-gradient(transparent, var(--solid));
+    -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+    -webkit-mask-image: linear-gradient(transparent, #000 70%); mask-image: linear-gradient(transparent, #000 70%); }
+  .comment.target { outline: 3px solid var(--c-primary, #0d6efd); outline-offset: -1px; }
+  .comment-body .btn-link { padding: 0 4px; font-size: 14px; }
+</style>
+</head>
+<body>
+<section id="backup" class="d-none">
+  <h1 class="form-label">Import comments</h1>
+  <p id="backupHelp">Choose a file made with "Export comments". Comments you already have are never overwritten.</p>
+  <label for="file" class="form-label">Backup file</label>
+  <input id="file" type="file" accept=".json,application/json" class="form-control" aria-describedby="backupHelp">
+  <p id="result" role="status"></p>
+</section>
+<div id="toolbar" class="toolbar d-none">
+  <button id="full" type="button" class="btn ms-auto" aria-pressed="false">⛶ Full screen</button>
+</div>
+<h2 class="visually-hidden">Comments, oldest first</h2>
+<ol id="list"></ol>
+<button id="retry" type="button" class="btn btn-primary d-none">Try again</button>
+<div id="announcer" class="visually-hidden" role="status"></div>
+
+<div id="composer" class="composer d-none">
+  <div id="error" class="small text-danger" role="alert"></div>
+  <label for="input" class="form-label">New comment</label>
+  <textarea id="input" class="form-control" rows="2" aria-describedby="hint"></textarea>
+  <div class="d-flex">
+    <span id="hint" class="small text-muted">Ctrl or ⌘ + Enter also posts.</span>
+    <button id="add" type="button" class="btn btn-primary ms-auto">Post comment</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const HEADING = '### 💬 Timestamped comments';
+  const HEADER = /^\*\*(\d{1,2}):(\d\d) (AM|PM)(?: ([^*]+))?\*\* · \w{3}, (\w{3}) (\d{1,2}), (\d{4}) · \*(\d{4}-\d\d-\d\d \d\d:\d\d) UTC\*(?: · \*edited ([^*]+)\*)?$/;
+  const HEADER_110 = /^\*\*🕒 [^*]+\*\* \(UTC([+-]\d\d:\d\d)\) · \*(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC\*(?: · \*edited ([^*]+)\*)?$/;
+  // headers written by versions 1.1.0 and 1.0.0, rewritten in the new layout on the next change
+  const OLD_HEADER = /^\*\*🕒 (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) UTC\*\* \| local [\d: -]+ UTC([+-]\d\d:\d\d)(?: \(edited ([\d: -]+) UTC\))?$/;
+  const $ = (id) => document.getElementById(id);
+  let taskId, stateKey;
+  let state = { draft: '', undo: [], redo: [] };
+  let editing = null;   // key of the comment being edited
+  let busy = false;
+  let saveTimer, noticeTimer;
+  let notice = null;     // the temporary Undo / Redo bar
+  let shown = '';        // what the list currently shows, to avoid needless rebuilds
+  let pendingFocus = ''; // control to focus after the next rebuild
+  let attempt = null;    // the comment being posted, kept for retries
+  const NOTICE_MS = 10000;
+
+  /* ---------- time ---------- */
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const pad = (n) => String(n).padStart(2, '0');
+  const utcStamp = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
+  const offsetNow = (d) => formatOffset(-d.getTimezoneOffset());
+  const formatOffset = (off) => {
+    const abs = Math.abs(off);
+    return (off < 0 ? '-' : '+') + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60);
+  };
+
+  // Formal name of the device's time zone without standard/daylight, e.g. "Central Time".
+  const zoneNow = (d) => {
+    try {
+      return new Intl.DateTimeFormat('en-US', { timeZoneName: 'longGeneric' })
+        .formatToParts(d).find((part) => part.type === 'timeZoneName').value;
+    } catch (e) {
+      return '';   // older browsers: the offset is shown instead
+    }
+  };
+  // comments without a saved zone name fall back to their offset
+  const zoneLabel = (c) => c.zone || 'UTC' + c.off;
+
+  // Wall-clock parts of a UTC stamp in the offset the comment was posted from.
+  function localParts(utc, off, noSeconds) {
+    const [hours, minutes] = off.slice(1).split(':').map(Number);
+    const shift = (off[0] === '-' ? -1 : 1) * (hours * 60 + minutes) * 60000;
+    const d = new Date(Date.parse(utc.replace(' ', 'T') + 'Z') + shift);
+    const h = d.getUTCHours();
+    return {
+      time: (h % 12 || 12) + ':' + pad(d.getUTCMinutes()) + (noSeconds ? '' : ':' + pad(d.getUTCSeconds())) + ' ' + (h < 12 ? 'AM' : 'PM'),
+      date: DAYS[d.getUTCDay()] + ', ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCDate() + ', ' + d.getUTCFullYear(),
+      short: DAYS[d.getUTCDay()] + ', ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCDate() +
+        (d.getUTCFullYear() === new Date().getFullYear() ? '' : ', ' + d.getUTCFullYear()),
+      day: d.toISOString().slice(0, 10),
+    };
+  }
+
+  // "Today" / "Yesterday" by this device's calendar, otherwise nothing.
+  function relativeDay(day) {
+    const now = new Date();
+    const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    if (day === iso(now)) return 'Today';
+    now.setDate(now.getDate() - 1);
+    return day === iso(now) ? 'Yesterday' : '';
+  }
+
+  // Away from the zone a comment was posted in, only the plain date is unambiguous.
+  function dayLabel(comment, when) {
+    const here = offsetNow(new Date(comment.utc.replace(' ', 'T') + 'Z'));
+    return (here === comment.off && relativeDay(when.day)) || when.short;
+  }
+
+  // Comments moved out of a description only kept the minute, so don't invent ":00".
+  // (Their IDs are "m" plus a hash; IDs made here contain a dash.)
+  const noSeconds = (c) => c.id[0] === 'm' && !c.id.includes('-') && c.utc.slice(17) === '00';
+
+  const editedLabel = (utc, off, zone) => {
+    const p = localParts(utc, off);
+    return p.date + ' at ' + p.time + ' ' + zoneLabel({ off, zone });
+  };
+
+  /* ---------- notes <-> comments ---------- */
+  // to the minute: that is all the notes keep
+  const keyOf = (c) => c.id;
+  const byTime = (a, b) => a.utc.localeCompare(b.utc);
+
+  function parseHeader(line) {
+    let m = line.match(HEADER);
+    if (m) {
+      // the offset is the difference between the local and the UTC time
+      const local = Date.UTC(+m[7], MONTHS.indexOf(m[5]), +m[6], (m[1] % 12) + (m[3] === 'PM' ? 12 : 0), +m[2]);
+      const off = formatOffset((local - Date.parse(m[8].replace(' ', 'T') + 'Z')) / 60000);
+      const zone = m[4] && !/^UTC[+-]/.test(m[4]) ? m[4] : '';
+      return { utc: m[8], off, zone, edited: m[9] || '', lines: [] };
+    }
+    m = line.match(HEADER_110);
+    if (m) return { utc: m[2], off: m[1], edited: m[3] || '', lines: [] };
+    m = line.match(OLD_HEADER);
+    if (m) return { utc: m[1], off: m[2], edited: m[3] ? editedLabel(m[3], m[2]) : '', lines: [] };
+    return null;
+  }
+
+  // Reads comments that versions 1.x wrote into the description. Only headers and their
+  // quoted lines are taken; checklists and other text stay in the description.
+  function parse(notes) {
+    const lines = (notes || '').replace(/\r\n/g, '\n').split('\n');
+    const start = lines.lastIndexOf(HEADING);
+    if (start < 0) return { description: notes || '', comments: [] };
+    const before = lines.slice(0, start).join('\n').trimEnd().replace(/(^|\n\n)---$/, '').trimEnd();
+    const comments = [];
+    const kept = [];
+    let current = null;
+    for (const line of lines.slice(start + 1)) {
+      const head = parseHeader(line);
+      if (head) {
+        current = head;
+        comments.push(current);
+      } else if (current && line.startsWith('>')) {
+        current.lines.push(line.replace(/^> ?/, ''));
+      } else {
+        current = null;
+        kept.push(line);
+      }
+    }
+    const after = kept.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\s*\n/, '').trimEnd();
+    return {
+      description: [before, after].filter(Boolean).join('\n\n'),
+      comments: comments.map((c) => ({ utc: c.utc, off: c.off, zone: c.zone || '', edited: c.edited,
+        body: c.lines.join('\n').trim() })),
+    };
+  }
+
+  /* ---------- storage: one synced entry per comment ---------- */
+  const written = new Set(); // keys saved in this session, in case the list lags behind
+  const commentKey = (id) => 'comment/' + taskId + '/' + id;
+  const read = async (key) => (await PluginAPI.loadSyncedData(key)) || '';
+  async function write(key, value) {
+    await PluginAPI.persistDataSynced(value, key);
+    written.add(key);
+  }
+  const newId = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  const hash = (text) => {
+    let n = 5381;
+    for (let i = 0; i < text.length; i++) n = ((n * 33) ^ text.charCodeAt(i)) >>> 0;
+    return n.toString(36);
+  };
+
+  function decode(id, raw) {
+    try {
+      const r = JSON.parse(raw);
+      if (typeof r.body !== 'string' || isNaN(Date.parse(r.createdAt)) || !/^[+-]\d\d:\d\d$/.test(r.offset)) {
+        throw new Error('bad record');
+      }
+      const utc = utcStamp(new Date(r.createdAt));
+      const edited = r.editedAt
+        ? editedLabel(utcStamp(new Date(r.editedAt)), r.editedOffset, r.editedZone)
+        : r.editedLabel || '';
+      return { id, raw, record: r, utc, off: r.offset, zone: r.zone || '', body: r.body, edited, locked: r.v > 1 };
+    } catch (e) {
+      return { id, raw, invalid: true, utc: '' };
+    }
+  }
+
+  async function loadComments() {
+    const prefix = commentKey('');
+    const keys = new Set(await PluginAPI.listSyncedDataKeys(prefix));
+    written.forEach((k) => { if (k.startsWith(prefix)) keys.add(k); });
+    const found = await Promise.all([...keys].map(async (key) => {
+      const raw = await read(key);
+      return raw ? decode(key.slice(prefix.length), raw) : null; // empty means deleted
+    }));
+    return found.filter(Boolean).sort(byTime);
+  }
+
+  // Replace one stored value with another, unless it changed in the meantime.
+  async function swap(id, from, to) {
+    const now = await read(commentKey(id));
+    if (now === to) return true; // an earlier attempt already got through
+    if (now !== from) return false;
+    await write(commentKey(id), to);
+    return true;
+  }
+
+  async function getTask() {
+    const task = (await PluginAPI.getTasks()).find((t) => t.id === taskId);
+    if (!task) throw new Error('This task no longer exists.');
+    return task;
+  }
+
+  // Copy, check, and only then take the comments out of the description.
+  async function moveFromDescription() {
+    const source = parse((await getTask()).notes);
+    if (!source.comments.length) return;
+    for (const c of source.comments) {
+      const key = commentKey('m' + hash(c.utc.slice(0, 16) + c.off + c.body));
+      if (!(await read(key))) {
+        await write(key, JSON.stringify({ v: 1, createdAt: c.utc.replace(' ', 'T') +
+          (c.utc.length === 16 ? ':00' : '') + 'Z', offset: c.off, zone: c.zone, body: c.body,
+          editedLabel: c.edited }));
+      }
+      if (!(await read(key))) throw new Error('A copy could not be read back.');
+    }
+    const latest = parse((await getTask()).notes);
+    if (JSON.stringify(latest.comments) !== JSON.stringify(source.comments)) {
+      throw new Error('The description changed during the move.');
+    }
+    await PluginAPI.updateTask(taskId, { notes: latest.description });
+  }
+
+  function saveState(delay) {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      try {
+        await PluginAPI.persistDataSynced(state.draft, 'draft/' + taskId);
+        await PluginAPI.persistDataSynced(JSON.stringify({ undo: state.undo, redo: state.redo }),
+          'history/' + taskId);
+      } catch (e) {
+        console.warn('Could not save draft and undo history', e);
+        // a more specific message, such as a failed post, stays
+        if (!$('error').textContent) showError('Your draft could not be saved. Copy it before closing this panel.');
+      }
+    }, delay);
+  }
+
+  /* ---------- feedback ---------- */
+  function announce(message) {
+    $('announcer').textContent = '';
+    setTimeout(() => { $('announcer').textContent = message; }, 50);
+  }
+
+  function showError(message) {
+    $('error').textContent = message;
+  }
+
+  // A bar at the spot of the change, offering the reverse step for a short while.
+  function showNotice(message, kind, record) {
+    clearTimeout(noticeTimer);
+    const comment = decode(record.id, record.to || record.from);
+    const present = kind === 'undo' ? record.to : record.from;
+    notice = { id: Date.now(), message, kind, at: comment.utc, key: present ? record.id : '' };
+    announce(message + ' ' + (kind === 'undo' ? 'Undo' : 'Redo') + ' is available for a few seconds.');
+    noticeTimer = setTimeout(expireNotice, NOTICE_MS);
+  }
+
+  // Never vanish while someone is pointing at it or has keyboard focus on it.
+  function expireNotice() {
+    const bar = document.querySelector('.notice');
+    if (bar && (bar.dataset.hover || bar.querySelector(':focus-visible'))) {
+      noticeTimer = setTimeout(expireNotice, 3000);
+      return;
+    }
+    const hadFocus = bar && bar.contains(document.activeElement);
+    notice = null;
+    if (bar) bar.remove();
+    if (hadFocus) $('input').focus();
+  }
+
+  /* ---------- actions ---------- */
+  async function run(failure, action) {
+    if (busy) return;
+    busy = true;
+    showError('');
+    try {
+      await action();
+    } catch (e) {
+      console.warn(failure, e);
+      showError(failure);
+    } finally {
+      busy = false;
+      await refresh();
+    }
+  }
+
+  async function change(id, from, to, message) {
+    if (!(await swap(id, from, to))) {
+      showError('That comment changed elsewhere, so nothing was overwritten. Check it and try again.');
+      return false;
+    }
+    const record = { id, from, to };
+    state.undo = [...state.undo, record].slice(-20);
+    state.redo = [];
+    saveState(300);
+    showNotice(message, 'undo', record);
+    return true;
+  }
+
+  function add() {
+    const body = $('input').value.trim();
+    if (!body) {
+      showError('Write a comment first, then post it.');
+      $('input').focus();
+      return;
+    }
+    // a retry reuses the same ID, so a save that was only slow is not duplicated
+    if (!attempt || attempt.body !== body) {
+      const now = new Date();
+      attempt = { body, id: newId(), raw: JSON.stringify({ v: 1, createdAt: now.toISOString(),
+        offset: offsetNow(now), zone: zoneNow(now), body }) };
+    }
+    run('Could not post. Your text is still in the box, so try again.', async () => {
+      if (await change(attempt.id, '', attempt.raw, 'Comment posted.')) {
+        attempt = null;
+        // keep anything typed while the save was running
+        if ($('input').value.trim() === body) $('input').value = state.draft = '';
+        saveState(0);
+      }
+    });
+  }
+
+  function step(isUndo) {
+    run('Could not ' + (isUndo ? 'undo' : 'redo') + ' that change. Try again.', async () => {
+      const source = isUndo ? state.undo : state.redo;
+      const record = source[source.length - 1];
+      if (!record) return;
+      const done = isUndo
+        ? await swap(record.id, record.to, record.from)
+        : await swap(record.id, record.from, record.to);
+      source.pop();
+      saveState(300);
+      if (!done) return showError('That comment changed elsewhere, so this step was skipped.');
+      (isUndo ? state.redo : state.undo).push(record);
+      showNotice(isUndo ? 'Change undone.' : 'Change redone.', isUndo ? 'redo' : 'undo', record);
+      pendingFocus = 'notice';
+    });
+  }
+
+  /* ---------- view ---------- */
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // focusId lets focus return to the same control after the list is rebuilt
+  function button(label, className, onClick, focusId) {
+    const b = el('button', 'btn ' + className, label);
+    b.type = 'button';
+    if (focusId) b.dataset.focus = focusId;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function noticeItem() {
+    const item = el('li', 'notice');
+    const undo = notice.kind === 'undo';
+    item.append(el('span', '', notice.message),
+      button(undo ? 'Undo' : 'Redo', 'ms-auto', () => step(undo), 'notice'));
+    // mouse only: a tap must not leave the bar stuck open
+    item.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') item.dataset.hover = '1'; });
+    item.addEventListener('pointerleave', () => { delete item.dataset.hover; });
+    return item;
+  }
+
+  // UTC stays out of sight until the local time is hovered, focused or tapped.
+  function timeToggle(comment, when) {
+    const toggle = el('button', 'when');
+    toggle.type = 'button';
+    toggle.dataset.focus = 'time ' + keyOf(comment);
+    toggle.setAttribute('aria-expanded', 'false');
+    const stamp = el('time', 'utc', comment.utc.slice(0, noSeconds(comment) ? 16 : 19) + ' UTC');
+    stamp.dateTime = comment.utc.replace(' ', 'T') + 'Z';
+    toggle.append(el('span', 'time', when.time), el('span', 'zone', zoneLabel(comment)),
+      el('span', 'visually-hidden', ', show UTC time'), stamp);
+    const setOpen = (open) => {
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.classList.toggle('dismissed', !open);
+      if (open) announce(stamp.textContent);
+    };
+    const reset = () => { setOpen(false); toggle.classList.remove('dismissed'); };
+    toggle.addEventListener('click', () => setOpen(toggle.getAttribute('aria-expanded') !== 'true'));
+    toggle.addEventListener('blur', reset);
+    toggle.addEventListener('pointerleave', () => toggle.classList.remove('dismissed'));
+    return toggle;
+  }
+
+  /* ---------- links to comments ---------- */
+  // A link is plain text, "journal:<task>/<comment>", that works inside this plugin only.
+  const LINK = /journal:([\w-]+)\/([\w-]+)/g;
+  let wanted = '';   // comment to scroll to once it is on screen
+
+  function bodyNode(body) {
+    const node = el('div', 'comment-body');
+    let done = 0;
+    for (const m of body.matchAll(LINK)) {
+      const link = button('🔗 Go to comment', 'btn-link', () => openLink(m[1], m[2]));
+      node.append(body.slice(done, m.index), link);
+      done = m.index + m[0].length;
+    }
+    node.append(body.slice(done));
+    return node;
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (e) {
+      const box = el('textarea', 'visually-hidden');
+      box.value = text;
+      document.body.append(box);
+      box.select();
+      const ok = document.execCommand('copy');
+      box.remove();
+      if (!ok) throw e;
+    }
+  }
+
+  async function copyLink(id, control) {
+    const link = 'journal:' + taskId + '/' + id;
+    try {
+      await copyText(link);
+      control.textContent = 'Copied';
+      announce('Link copied. Paste it into a comment.');
+      setTimeout(() => { control.textContent = 'Copy link'; }, 2000);
+    } catch (e) {
+      console.warn(e);
+      showError('Could not copy. The link is ' + link);
+    }
+  }
+
+  function goTo(id) {
+    const item = [...$('list').querySelectorAll('li[data-key]')].find((n) => n.dataset.key === id);
+    if (!item) return showError('That comment was deleted.');
+    item.tabIndex = -1;
+    item.classList.add('target');
+    item.focus({ preventScroll: true });
+    const scroll = () => item.scrollIntoView({ block: 'center' });
+    scroll();
+    setTimeout(scroll, 400); // again once the section has finished growing
+    setTimeout(() => item.classList.remove('target'), 6000);
+  }
+
+  async function openLink(task, id) {
+    if (task === taskId) return goTo(id);
+    try {
+      if (!(await read('comment/' + task + '/' + id))) return showError('That comment was deleted.');
+      // the other task's section starts closed, so leave a note for it
+      await PluginAPI.persistDataSynced(JSON.stringify({ task, id, at: Date.now() }), 'jump');
+      if ($('full').getAttribute('aria-pressed') === 'true') setFull(false);
+      PluginAPI.showSnack({ msg: 'Open "Task Journal" on this task to see the comment.', type: 'INFO' });
+      await PluginAPI.selectTask(task);
+    } catch (e) {
+      console.warn(e);
+      showError('Could not open that task. It may have been deleted or archived.');
+    }
+  }
+
+  // Was this task opened by following a link? Notes older than two minutes are ignored.
+  async function takeJump() {
+    try {
+      const jump = JSON.parse((await read('jump')) || 'null');
+      if (!jump || jump.task !== taskId) return;
+      if (Date.now() - jump.at < 120000) wanted = jump.id;
+      await PluginAPI.persistDataSynced('', 'jump');
+    } catch (e) {
+      console.warn('Could not follow the link', e);
+    }
+  }
+
+  function card(comment) {
+    if (comment.invalid) {
+      return el('li', 'comment text-danger', 'One comment cannot be read. It has been left untouched.');
+    }
+    const key = keyOf(comment);
+    const when = localParts(comment.utc, comment.off, noSeconds(comment));
+    const day = dayLabel(comment, when);
+    const which = ' comment from ' + when.time + ', ' + day;
+    const item = el('li', 'comment');
+    item.dataset.key = key;
+    const meta = el('div', 'meta');
+    const date = el('span', 'day', day);
+    const mark = el('span', '', '📅 ');
+    mark.setAttribute('aria-hidden', 'true');
+    date.prepend(mark);
+    meta.append(timeToggle(comment, when), date);
+
+    if (editing === key) {
+      const box = el('textarea', 'form-control');
+      box.value = comment.body;
+      box.rows = 3;
+      box.dataset.focus = 'box ' + key;
+      box.setAttribute('aria-label', 'Edit' + which);
+      const cancel = () => { editing = null; pendingFocus = 'edit ' + key; refresh(); };
+      const save = () => {
+        const body = box.value.trim();
+        if (!body) return showError('A comment cannot be empty. Add text, or cancel and delete it.');
+        if (body === comment.body) return cancel();
+        const now = new Date();
+        const next = JSON.stringify({ ...comment.record, body, editedAt: now.toISOString(),
+          editedOffset: offsetNow(now), editedZone: zoneNow(now), editedLabel: undefined });
+        run('Could not save your edit. It is still in the box, so try again.', async () => {
+          if (await change(key, comment.raw, next, 'Comment updated.')) {
+            editing = null;
+            pendingFocus = 'notice';
+          }
+        });
+      };
+      box.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') cancel();
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();
+      });
+      const row = el('div', 'd-flex');
+      row.append(button('Cancel', 'ms-auto', cancel), button('Save changes', 'btn-primary', save));
+      item.append(meta, box, row);
+    } else {
+      const edit = button('Edit', 'btn-link', () => {
+        editing = key;
+        pendingFocus = 'box ' + key;
+        refresh();
+      }, 'edit ' + key);
+      const remove = button('Delete', 'btn-link', () => run('Could not delete that comment. Try again.', async () => {
+        if (await change(key, comment.raw, '', 'Comment deleted.')) pendingFocus = 'notice';
+      }));
+      edit.setAttribute('aria-label', 'Edit' + which);
+      remove.setAttribute('aria-label', 'Delete' + which);
+      const actions = el('div', 'actions');
+      // records from a newer version are read-only here
+      const copy = button('Copy link', 'btn-link', () => copyLink(key, copy), 'copy ' + key);
+      copy.setAttribute('aria-label', 'Copy link to' + which);
+      actions.append(copy);
+      if (!comment.locked) actions.append(edit, remove);
+      const footer = el('div', 'meta');
+      footer.append(el('span', 'small text-muted', comment.edited ? 'Edited ' + comment.edited : ''), actions);
+      item.append(meta, bodyNode(comment.body), footer);
+    }
+    return item;
+  }
+
+  function render(comments) {
+    const items = comments.map(card);
+    if (notice) {
+      // under the changed comment, or in the gap where it used to be
+      let at = comments.findIndex((c) => keyOf(c) === notice.key) + 1;
+      if (!at) {
+        at = comments.findIndex((c) => c.utc > notice.at);
+        if (at < 0) at = comments.length;
+      }
+      items.splice(at, 0, noticeItem());
+    }
+    if (!items.length) items.push(el('li', 'text-muted', 'No comments yet. Write the first one below.'));
+    $('list').replaceChildren(...items);
+  }
+
+  async function refresh() {
+    try {
+      const comments = await loadComments();
+      $('retry').classList.add('d-none');
+      $('composer').classList.remove('d-none');
+      if (editing && !comments.some((c) => keyOf(c) === editing)) editing = null;
+      const signature = JSON.stringify([comments.map((c) => c.raw), editing, notice && notice.id]);
+      if (signature !== shown) {
+        const active = document.activeElement;
+        const keep = pendingFocus || (active && active.dataset.focus) || '';
+        // carry over an unsaved edit if the list changes around it
+        const draft = $('list').querySelector('textarea');
+        render(comments);
+        const next = $('list').querySelector('textarea');
+        if (draft && next && draft.dataset.focus === next.dataset.focus) next.value = draft.value;
+        const target = [...$('list').querySelectorAll('[data-focus]')].find((n) => n.dataset.focus === keep);
+        if (target) {
+          target.focus({ preventScroll: true });
+          target.scrollIntoView({ block: 'nearest' });
+        }
+        shown = signature;
+      }
+      pendingFocus = '';
+      if (wanted) {
+        const id = wanted;
+        wanted = '';
+        goTo(id);
+      }
+    } catch (e) {
+      console.warn(e);
+      fail('Your comments could not be loaded. Nothing has been changed.', refresh);
+    }
+  }
+
+  // An error that replaces the list, with a way to try again.
+  function fail(message, again) {
+    shown = '';
+    $('list').replaceChildren(el('li', 'text-danger', message));
+    $('composer').classList.add('d-none');
+    $('retry').classList.remove('d-none');
+    $('retry').onclick = again;
+  }
+
+  /* ---------- import a backup ---------- */
+  async function importBackup(file) {
+    const result = $('result');
+    let added = 0, present = 0, bad = 0;
+    result.textContent = 'Importing…';
+    try {
+      const data = JSON.parse(await file.text());
+      if (data.format !== 'timestamped-comments' || !data.comments) throw new SyntaxError('not a backup');
+      for (const [key, raw] of Object.entries(data.comments)) {
+        if (!/^comment\/[^/]+\/[^/]+$/.test(key) || typeof raw !== 'string' || decode('x', raw).invalid) bad++;
+        else if (await read(key)) present++;
+        else { await write(key, raw); added++; }
+      }
+      result.textContent = 'Imported ' + added + '. Already here: ' + present + '. Unreadable: ' + bad + '.';
+    } catch (e) {
+      console.warn(e);
+      result.textContent = e instanceof SyntaxError
+        ? 'That file is not a comment backup. Nothing was changed.'
+        : 'Import stopped after ' + added + ' comments. Choose the file again to finish; nothing is duplicated.';
+    }
+    $('file').value = '';
+  }
+
+  /* ---------- section height ---------- */
+  // NOT part of the plugin API: the app fixes this section at 360px, so stretch the element
+  // around our frame. If an app update changes it, the section just stays at its normal size.
+  function fitSection() {
+    try {
+      const block = window.frameElement && window.frameElement.closest('.plugin-task-detail-block');
+      if (!block || !window.ResizeObserver) return;
+      block.style.maxHeight = 'none';
+      const fit = () => {
+        const height = Math.ceil(document.body.getBoundingClientRect().height);
+        if (height) block.style.height = height + 'px';
+      };
+      new ResizeObserver(fit).observe(document.body);
+      fit();
+    } catch (e) {
+      console.warn('Could not resize the section', e);
+    }
+  }
+
+  /* ---------- full screen ---------- */
+  // Also outside the plugin API: lift our own frame over the whole app window. The popover
+  // "top layer" escapes the task panel without moving the frame, so nothing reloads.
+  // While full screen, the app behind must not take keyboard or screen reader focus.
+  let locked = [];
+  function lockApp(on) {
+    locked.forEach((e) => { e.inert = false; });
+    locked = [];
+    if (on) {
+      for (let e = window.frameElement; e && e.parentElement && e !== e.ownerDocument.body; e = e.parentElement) {
+        for (const other of e.parentElement.children) {
+          if (other !== e && !other.inert) {
+            other.inert = true;
+            locked.push(other);
+          }
+        }
+      }
+      document.body.setAttribute('role', 'dialog');
+      document.body.setAttribute('aria-modal', 'true');
+      document.body.setAttribute('aria-label', 'Task Journal, full screen');
+    } else {
+      ['role', 'aria-modal', 'aria-label'].forEach((name) => document.body.removeAttribute(name));
+    }
+  }
+
+  function setFull(on) {
+    const frame = window.frameElement;
+    try {
+      if (on) {
+        frame.setAttribute('popover', 'manual');
+        frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;max-width:none;' +
+          'max-height:none;margin:0;padding:0;border:0;background:' + getComputedStyle(document.body).backgroundColor;
+        frame.showPopover();
+      } else {
+        frame.removeAttribute('popover');
+        frame.style.cssText = '';
+      }
+    } catch (e) {
+      console.warn('Full screen failed', e);
+      frame.removeAttribute('popover');
+      frame.style.cssText = '';
+      showError('Full screen is not available on this device.');
+      return;
+    }
+    lockApp(on);
+    document.documentElement.classList.toggle('full', on);
+    $('full').textContent = on ? '✕ Exit full screen' : '⛶ Full screen';
+    $('full').setAttribute('aria-pressed', String(on));
+    $('full').focus();
+  }
+
+  function setUpFullScreen() {
+    if (!window.frameElement) return;
+    // the panel can close while full screen: never leave the app locked
+    window.addEventListener('pagehide', () => lockApp(false));
+    $('toolbar').classList.remove('d-none');
+    $('full').addEventListener('click', () => setFull($('full').getAttribute('aria-pressed') !== 'true'));
+    // Escape leaves full screen, unless it is cancelling an edit
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && e.target.tagName !== 'TEXTAREA' &&
+          document.documentElement.classList.contains('full')) setFull(false);
+    });
+  }
+
+  /* ---------- "more below" fade ---------- */
+  function showMore() {
+    const hidden = $('list').getBoundingClientRect().bottom - $('composer').getBoundingClientRect().top;
+    $('composer').classList.toggle('more', hidden > 8);
+    // keep a comment you tab to from landing underneath the box
+    document.documentElement.style.scrollPaddingBottom = $('composer').offsetHeight + 'px';
+  }
+
+  function watchMore() {
+    window.addEventListener('scroll', showMore, { passive: true });
+    window.addEventListener('resize', showMore);
+    if (window.ResizeObserver) {
+      const observer = new ResizeObserver(showMore);
+      observer.observe(document.body);
+      observer.observe($('list'));
+    }
+  }
+
+  /* ---------- start ---------- */
+  async function init() {
+    const context = PluginAPI.cfg && PluginAPI.cfg.taskDetail;
+    if (!context) {
+      // opened from the "Import comments" menu entry
+      $('backup').classList.remove('d-none');
+      $('file').addEventListener('change', () => { if ($('file').files[0]) importBackup($('file').files[0]); });
+      return;
+    }
+    taskId = context.taskId;
+    fitSection();
+    setUpFullScreen();
+    watchMore();
+    start();
+  }
+
+  async function start() {
+    $('retry').classList.add('d-none');
+    $('list').replaceChildren(el('li', 'text-muted', 'Loading comments…'));
+    try {
+      // comments belong to main tasks only
+      if ((await getTask()).parentId) {
+        $('list').replaceChildren(el('li', 'text-muted',
+          'Comments are only for main tasks. Open the main task to add one.'));
+        return;
+      }
+      await moveFromDescription();
+      // versions 1.x kept the draft and undo history together
+      const old = await read('task-' + taskId);
+      if (old) {
+        const draft = JSON.parse(old).draft;
+        if (draft) await PluginAPI.persistDataSynced(draft, 'draft/' + taskId);
+        await PluginAPI.persistDataSynced('', 'task-' + taskId);
+      }
+    } catch (e) {
+      console.warn(e);
+      fail('Could not finish loading. No comments were removed from the description.', start);
+      return;
+    }
+    try {
+      state.draft = await read('draft/' + taskId);
+      const history = await read('history/' + taskId);
+      if (history) Object.assign(state, JSON.parse(history));
+    } catch (e) {
+      console.warn('Could not load draft and undo history', e);
+    }
+
+    $('input').value = state.draft;
+    $('input').addEventListener('input', () => {
+      state.draft = $('input').value;
+      showError('');
+      saveState(1000);
+    });
+    $('input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) add();
+    });
+    $('input').addEventListener('blur', () => saveState(0));
+    $('add').addEventListener('click', add);
+    // standard shortcuts still work after the bar has gone; text boxes keep their own undo
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.when').forEach((t) => {
+          t.classList.add('dismissed');
+          t.setAttribute('aria-expanded', 'false');
+        });
+      }
+      if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey) && e.target.tagName !== 'TEXTAREA') {
+        e.preventDefault();
+        step(!e.shiftKey);
+      }
+    });
+    $('composer').classList.remove('d-none');
+
+    // another device may have synced new comments
+    PluginAPI.registerHook(PluginAPI.Hooks.PERSISTED_DATA_CHANGED, () => { if (!busy) refresh(); });
+    await takeJump();
+    await refresh();
+  }
+
+  if (PluginAPI.onReady) PluginAPI.onReady(init);
+  else init();
+})();
+</script>
+</body>
+</html>
