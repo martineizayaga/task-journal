@@ -2,6 +2,8 @@
 
 A plugin that adds comments to tasks in Super Productivity [[1]][super-productivity].
 
+![A screenshot of the Task Journal plugin](./Preview\ of\ the\ plugin.png)
+
 
 ## FAQ
 
