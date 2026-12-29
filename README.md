@@ -1,0 +1,12 @@
+# Task Journal
+
+A plugin that adds comments to tasks in Super Productivity [[1]][super-productivity].
+
+
+## FAQ
+
+#### Why aren't comments allowed on subtasks?
+
+For simplicity. Comments will be able to be found more consistently if they are in main tasks as opposed to subtasks.
+
+[super-productivity]: https://github.com/super-productivity/super-productivity
