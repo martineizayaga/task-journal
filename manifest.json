@@ -1,7 +1,7 @@
 {
   "id": "timestamped-comments",
   "name": "Task Journal",
-  "version": "2.9.0",
+  "version": "0.9.0-beta.1",
   "manifestVersion": 1,
   "minSupVersion": "20.4.0",
   "description": "Add UTC and local timestamped comments to main tasks, with undo, redo, export and import.",
