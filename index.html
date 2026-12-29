@@ -16,7 +16,7 @@
   .full body { display: flex; flex-direction: column; justify-content: safe center; box-sizing: border-box;
                width: 100%; max-width: 40rem; min-height: 100vh; margin: 0 auto;
                padding-top: calc(48px + env(safe-area-inset-top, 0px)); padding-bottom: 48px; }
-  .full .toolbar { position: fixed; top: env(safe-area-inset-top, 0px); right: 8px; z-index: 3; }
+  .full .toolbar { position: fixed; top: 0; left: 0; right: 0; z-index: 3; padding: env(safe-area-inset-top, 0px) 8px 0; }
   ol { list-style: none; margin: 0; padding: 0; }
   .comment { margin: 8px 0; padding: 4px 12px 8px; background: var(--raised);
              border: 1px solid var(--divider-color, #dee2e6); border-left: 3px solid var(--c-primary, #0d6efd);
@@ -33,8 +33,12 @@
   .when.dismissed .utc { display: none; }
   .actions { display: flex; margin-left: auto; }
   .comment-body { max-width: 66ch; margin: 4px 0; font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .notice { display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 4px 4px 4px 12px;
-            border: 1px solid var(--c-primary, #0d6efd); border-radius: 8px; }
+  /* holds the place of a removed comment, at the same height */
+  .gap { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+         border-style: dashed; border-left-width: 1px; }
+  .undo { border-color: var(--c-primary, #0d6efd); }
+  #error { display: flex; align-items: flex-end; min-height: 36px; }
+  .composer .form-label { margin-top: 0; }
   .small { font-size: 12px; }
   .text-muted { color: var(--text-color-muted, #5c636a); }
   .d-flex { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -54,8 +58,9 @@
   .btn-primary, .btn-primary:hover { background: var(--c-primary, #0d6efd); color: var(--c-contrast, #fff); }
   .btn-link { font-size: 12px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
   .text-danger { color: var(--color-danger, #b02a37); }
-  .composer { background: var(--solid); border-top: 1px solid var(--divider-color, #dee2e6); }
-  @media (min-height: 300px) { .composer { position: sticky; bottom: 0; padding-bottom: 8px; } }
+  .composer { background: var(--solid); border-bottom: 1px solid var(--divider-color, #dee2e6); }
+  @media (min-height: 300px) { .composer { position: sticky; top: 0; z-index: 2; padding-bottom: 8px; } }
+  .full .composer { top: calc(44px + env(safe-area-inset-top, 0px)); }
   @media (pointer: coarse) { .when { min-height: 44px; } }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
   .meta .time { font-weight: 700; font-size: 1.05em; margin-right: 8px; }
@@ -63,10 +68,9 @@
                 border-radius: 999px; white-space: nowrap; }
   .meta .day { margin-left: auto; font-size: 13px; font-weight: 600; white-space: nowrap; }
   .meta .day [aria-hidden] { margin-right: 6px; }
-  /* soft fade over comments that continue underneath the comment box */
-  .composer.more::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 48px;
-    pointer-events: none; background: linear-gradient(transparent, var(--solid));
-    -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+  /* soft fade at the bottom edge when older comments continue below */
+  .fade { position: fixed; left: 0; right: 0; bottom: 0; height: 48px; z-index: 1; pointer-events: none;
+    background: linear-gradient(transparent, var(--solid)); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
     -webkit-mask-image: linear-gradient(transparent, #000 70%); mask-image: linear-gradient(transparent, #000 70%); }
   .comment.target { outline: 3px solid var(--c-primary, #0d6efd); outline-offset: -1px; }
   .comment-body .btn-link { padding: 0 4px; font-size: 14px; }
@@ -83,11 +87,6 @@
 <div id="toolbar" class="toolbar d-none">
   <button id="full" type="button" class="btn ms-auto" aria-pressed="false">⛶ Full screen</button>
 </div>
-<h2 class="visually-hidden">Comments, oldest first</h2>
-<ol id="list"></ol>
-<button id="retry" type="button" class="btn btn-primary d-none">Try again</button>
-<div id="announcer" class="visually-hidden" role="status"></div>
-
 <div id="composer" class="composer d-none">
   <div id="error" class="small text-danger" role="alert"></div>
   <label for="input" class="form-label">New comment</label>
@@ -97,6 +96,12 @@
     <button id="add" type="button" class="btn btn-primary ms-auto">Post comment</button>
   </div>
 </div>
+<h2 class="visually-hidden">Comments, newest first</h2>
+<ol id="list"></ol>
+<button id="retry" type="button" class="btn btn-primary d-none">Try again</button>
+<div id="announcer" class="visually-hidden" role="status"></div>
+
+<div id="fade" class="fade d-none" aria-hidden="true"></div>
 
 <script>
 (() => {
@@ -182,7 +187,8 @@
   /* ---------- notes <-> comments ---------- */
   // to the minute: that is all the notes keep
   const keyOf = (c) => c.id;
-  const byTime = (a, b) => a.utc.localeCompare(b.utc);
+  const exact = (c) => (c.record && c.record.createdAt) || '';
+  const byTime = (a, b) => b.utc.localeCompare(a.utc) || exact(b).localeCompare(exact(a)); // newest first
 
   function parseHeader(line) {
     let m = line.match(HEADER);
@@ -337,22 +343,26 @@
     clearTimeout(noticeTimer);
     const comment = decode(record.id, record.to || record.from);
     const present = kind === 'undo' ? record.to : record.from;
-    notice = { id: Date.now(), message, kind, at: comment.utc, key: present ? record.id : '' };
+    const card = [...$('list').querySelectorAll('li[data-key]')].find((n) => n.dataset.key === record.id);
+    notice = { id: Date.now(), message, kind, at: comment.utc, key: present ? record.id : '',
+      height: card ? card.offsetHeight : 0 };
     announce(message + ' ' + (kind === 'undo' ? 'Undo' : 'Redo') + ' is available for a few seconds.');
-    noticeTimer = setTimeout(expireNotice, NOTICE_MS);
+    // the placeholder for a removed comment stays until the next change, so the list never jumps
+    if (present) noticeTimer = setTimeout(expireNotice, NOTICE_MS);
   }
 
   // Never vanish while someone is pointing at it or has keyboard focus on it.
   function expireNotice() {
-    const bar = document.querySelector('.notice');
-    if (bar && (bar.dataset.hover || bar.querySelector(':focus-visible'))) {
+    const control = document.querySelector('.undo');
+    if (control && (control.matches(':hover') && window.matchMedia('(hover: hover)').matches ||
+        control.matches(':focus-visible'))) {
       noticeTimer = setTimeout(expireNotice, 3000);
       return;
     }
-    const hadFocus = bar && bar.contains(document.activeElement);
+    const hadFocus = control && control === document.activeElement;
     notice = null;
-    if (bar) bar.remove();
-    if (hadFocus) $('input').focus();
+    if (control) control.remove(); // it sits in a row that stays
+    if (hadFocus) $('input').focus({ preventScroll: true });
   }
 
   /* ---------- actions ---------- */
@@ -441,14 +451,17 @@
     return b;
   }
 
-  function noticeItem() {
-    const item = el('li', 'notice');
+  function undoButton() {
     const undo = notice.kind === 'undo';
-    item.append(el('span', '', notice.message),
-      button(undo ? 'Undo' : 'Redo', 'ms-auto', () => step(undo), 'notice'));
-    // mouse only: a tap must not leave the bar stuck open
-    item.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') item.dataset.hover = '1'; });
-    item.addEventListener('pointerleave', () => { delete item.dataset.hover; });
+    const control = button(undo ? '↶ Undo' : '↷ Redo', 'btn-link undo', () => step(undo), 'notice');
+    control.setAttribute('aria-label', (undo ? 'Undo. ' : 'Redo. ') + notice.message);
+    return control;
+  }
+
+  function gapItem() {
+    const item = el('li', 'comment gap');
+    item.style.minHeight = notice.height + 'px';
+    item.append(el('span', '', notice.message), undoButton());
     return item;
   }
 
@@ -509,6 +522,7 @@
     const link = 'journal:' + taskId + '/' + id;
     try {
       await copyText(link);
+      control.style.minWidth = control.offsetWidth + 'px'; // the shorter word must not move its neighbours
       control.textContent = 'Copied';
       announce('Link copied. Paste it into a comment.');
       setTimeout(() => { control.textContent = 'Copy link'; }, 2000);
@@ -619,8 +633,10 @@
       copy.setAttribute('aria-label', 'Copy link to' + which);
       actions.append(copy);
       if (!comment.locked) actions.append(edit, remove);
+      if (notice && notice.key === key) actions.prepend(undoButton());
       const footer = el('div', 'meta');
-      footer.append(el('span', 'small text-muted', comment.edited ? 'Edited ' + comment.edited : ''), actions);
+      if (comment.edited) footer.append(el('span', 'small text-muted', 'Edited ' + comment.edited));
+      footer.append(actions);
       item.append(meta, bodyNode(comment.body), footer);
     }
     return item;
@@ -628,16 +644,12 @@
 
   function render(comments) {
     const items = comments.map(card);
-    if (notice) {
-      // under the changed comment, or in the gap where it used to be
-      let at = comments.findIndex((c) => keyOf(c) === notice.key) + 1;
-      if (!at) {
-        at = comments.findIndex((c) => c.utc > notice.at);
-        if (at < 0) at = comments.length;
-      }
-      items.splice(at, 0, noticeItem());
+    if (notice && !comments.some((c) => keyOf(c) === notice.key)) {
+      let at = comments.findIndex((c) => c.utc < notice.at);
+      if (at < 0) at = comments.length;
+      items.splice(at, 0, gapItem());
     }
-    if (!items.length) items.push(el('li', 'text-muted', 'No comments yet. Write the first one below.'));
+    if (!items.length) items.push(el('li', 'text-muted', 'No comments yet. Write the first one above.'));
     $('list').replaceChildren(...items);
   }
 
@@ -792,10 +804,11 @@
 
   /* ---------- "more below" fade ---------- */
   function showMore() {
-    const hidden = $('list').getBoundingClientRect().bottom - $('composer').getBoundingClientRect().top;
-    $('composer').classList.toggle('more', hidden > 8);
+    const hidden = $('list').getBoundingClientRect().bottom - window.innerHeight;
+    $('fade').classList.toggle('d-none', hidden <= 8);
     // keep a comment you tab to from landing underneath the box
-    document.documentElement.style.scrollPaddingBottom = $('composer').offsetHeight + 'px';
+    document.documentElement.style.scrollPaddingTop =
+      $('composer').offsetHeight + (document.documentElement.classList.contains('full') ? 44 : 0) + 'px';
   }
 
   function watchMore() {
